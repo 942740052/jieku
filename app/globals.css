@@ -1,23 +1,279 @@
 @import "tailwindcss";
 
-/* 截库 · 简约浅色质感 + 科技蓝主色（V0.3 决议）
-   主色 #4A6CF7；不做暗色适配，保持一致的浅色体验 */
+/* 截库 · 手帐贴纸奶油风（可爱风改版 V0.3.1）
+   主色樱花粉 #FF8FAB；奶油底 + 波点纸背景；不做暗色适配，保持一致的浅色体验 */
 :root {
-  --background: #f7f8fa;
-  --foreground: #1a1d26;
-  --primary: #4a6cf7;
+  --background: #fff8ee;
+  --foreground: #5b4b49;
+  --primary: #ff8fab;
+  --pink-deep: #f26d8d;
+  --pink-soft: #ffe3ec;
+  --ink-soft: #9a8683;
+  --mint: #a8e6cf;
+  --mint-deep: #34b98a;
+  --butter: #ffd97d;
+  --butter-deep: #c77b00;
+  --sky: #a0c4ff;
+  --sky-deep: #4a6cf7;
+  --lilac: #cdb4f6;
+  --lilac-deep: #8a66c9;
+  --shadow-soft: 0 6px 0 rgba(91, 75, 73, 0.08);
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-primary: var(--primary);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
 }
 
 body {
-  background: var(--background);
+  background-color: var(--background);
+  /* 波点纸：粉 + 天蓝双层圆点错位排布 */
+  background-image: radial-gradient(rgba(255, 143, 171, 0.14) 2.5px, transparent 2.5px),
+    radial-gradient(rgba(160, 196, 255, 0.1) 2.5px, transparent 2.5px);
+  background-size: 46px 46px, 46px 46px;
+  background-position: 0 0, 23px 23px;
   color: var(--foreground);
-  font-family: var(--font-sans), "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+/* 手帐标题体（站酷快乐体，仅标题/标语使用；加载失败降级到圆体/雅黑） */
+.font-kuaile {
+  font-family: "ZCOOL KuaiLe", "Yuanti SC", "YouYuan", "Microsoft YaHei", sans-serif;
+}
+
+/* ===== 吉祥物「库库」动画 ===== */
+.mascot .eye {
+  animation: k-blink 3.2s infinite;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+.mascot .eye.e2 {
+  animation-delay: 0.12s;
+}
+@keyframes k-blink {
+  0%, 92%, 100% { transform: scaleY(1); }
+  95% { transform: scaleY(0.12); }
+}
+.mascot-float {
+  animation: k-float 3.4s ease-in-out infinite;
+}
+@keyframes k-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+.k-sparkle {
+  animation: k-twinkle 2.4s ease-in-out infinite;
+}
+@keyframes k-twinkle {
+  0%, 100% { transform: scale(1) rotate(0deg); opacity: 0.5; }
+  50% { transform: scale(1.3) rotate(18deg); opacity: 1; }
+}
+
+/* ===== 上传区 ===== */
+.k-upload {
+  background: #fff;
+  border: 3px dashed var(--primary);
+  border-radius: 30px;
+  box-shadow: 0 8px 0 rgba(255, 143, 171, 0.14);
+  transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.25s, background 0.25s;
+}
+.k-upload:hover {
+  transform: translateY(-4px) rotate(-0.4deg);
+  box-shadow: 0 12px 0 rgba(255, 143, 171, 0.2);
+  background: #fffdf9;
+}
+.k-upload:active {
+  transform: scale(0.985);
+}
+.k-upload.dragover {
+  transform: translateY(-4px) rotate(0.4deg);
+  background: var(--pink-soft);
+  box-shadow: 0 12px 0 rgba(242, 109, 141, 0.24);
+}
+
+/* ===== 筛选糖豆 ===== */
+.k-chip {
+  background: #fff;
+  color: var(--foreground);
+  box-shadow: var(--shadow-soft);
+  border: 2px solid transparent;
+  transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.18s, border-color 0.18s, color 0.18s;
+}
+.k-chip:hover {
+  transform: translateY(-2px) rotate(-1.5deg);
+  border-color: var(--pink-soft);
+}
+.k-chip.active {
+  color: #fff;
+}
+.k-chip.active.c-all { background: var(--primary); }
+.k-chip.active.c-table { background: var(--sky-deep); }
+.k-chip.active.c-chat { background: var(--mint-deep); }
+.k-chip.active.c-notice { background: #f5a623; }
+.k-chip.active.c-other { background: var(--lilac-deep); }
+
+/* ===== 拍立得卡片 ===== */
+.k-card {
+  background: #fff;
+  border-radius: 16px;
+  padding: 10px 10px 14px;
+  box-shadow: 0 5px 14px rgba(91, 75, 73, 0.1);
+  transform: rotate(var(--tilt, 0deg));
+  transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.25s;
+  animation: k-pop-in 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) backwards;
+}
+.k-card:hover {
+  transform: rotate(0deg) translateY(-6px) scale(1.03);
+  box-shadow: 0 14px 24px rgba(91, 75, 73, 0.16);
+  z-index: 2;
+}
+@keyframes k-pop-in {
+  from { opacity: 0; transform: scale(0.85) translateY(14px); }
+}
+
+/* 和纸胶带 */
+.k-tape {
+  position: absolute;
+  top: -9px;
+  left: 50%;
+  width: 62px;
+  height: 18px;
+  transform: translateX(-50%) rotate(var(--tr, -3deg));
+  background: rgba(255, 143, 171, 0.55);
+  border-radius: 2px;
+  box-shadow: 0 1px 2px rgba(91, 75, 73, 0.08);
+}
+.k-tape.mint { background: rgba(168, 230, 207, 0.6); }
+.k-tape.butter { background: rgba(255, 217, 125, 0.65); }
+.k-tape.sky { background: rgba(160, 196, 255, 0.55); }
+
+/* ===== 糖果按钮 ===== */
+.k-candy {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 20px;
+  border-radius: 999px;
+  border: none;
+  font-size: 14px;
+  font-weight: 500;
+  color: #fff;
+  cursor: pointer;
+  transition: transform 0.15s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.15s, opacity 0.15s;
+}
+.k-candy:hover { transform: translateY(-2px); box-shadow: 0 7px 0 var(--btn-deep); }
+.k-candy:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--btn-deep); }
+.k-candy:disabled {
+  background: #efe6df;
+  color: #b7a69e;
+  box-shadow: 0 5px 0 #dfd2c9;
+  cursor: not-allowed;
+  transform: none;
+}
+.k-candy.ics { background: #ffa46b; --btn-deep: #e87a3e; }
+.k-candy.copy { background: #6bc49b; --btn-deep: #479e74; }
+.k-candy.xls { background: #7ea6f7; --btn-deep: #5a82db; }
+.k-candy.dl { background: #b89be0; --btn-deep: #8a66c9; }
+
+/* ===== 划重点卡 ===== */
+.k-digest {
+  background: #fff;
+  border: 2px solid var(--pink-soft);
+  border-radius: 18px;
+  padding: 6px 16px;
+  box-shadow: var(--shadow-soft);
+}
+.k-digest-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: #6e5d5a;
+  padding: 10px 2px;
+  line-height: 1.55;
+}
+.k-digest-item + .k-digest-item {
+  border-top: 1.5px dashed var(--pink-soft);
+}
+.k-digest-tag {
+  flex: none;
+  font-size: 11px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-weight: 500;
+  transform: rotate(-2deg);
+  white-space: nowrap;
+}
+.k-digest-tag.mint { background: var(--mint); color: #237552; }
+.k-digest-tag.butter { background: var(--butter); color: #9a6a00; }
+.k-digest-tag.sky { background: #e3edff; color: var(--sky-deep); }
+.k-digest-tag.lilac { background: #efe7fa; color: var(--lilac-deep); }
+
+/* ===== 便签纸（原文 / 识别文本） ===== */
+.k-paper {
+  background: #fffdf6;
+  border-radius: 16px;
+  padding: 16px 18px;
+  font-size: 13px;
+  line-height: 2;
+  color: #6e5d5a;
+  background-image: repeating-linear-gradient(
+    transparent,
+    transparent 27px,
+    rgba(255, 143, 171, 0.25) 27px,
+    rgba(255, 143, 171, 0.25) 28px
+  );
+}
+
+/* 折叠层（看原文 / 结构化数据） */
+.k-details summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0;
+  user-select: none;
+  transition: color 0.2s;
+}
+.k-details summary:hover { color: var(--pink-deep); }
+.k-details[open] summary { color: var(--pink-deep); }
+
+/* ===== 待办便签卡 ===== */
+.k-todo-card {
+  background: #fffdf6;
+  border: 2px solid #ffe9b8;
+  border-radius: 16px;
+  padding: 14px 16px;
+}
+.k-todo-box {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 3px;
+  border: 2px solid var(--primary);
+  border-radius: 6px;
+  background: #fff;
+}
+
+/* ===== 搜索框 ===== */
+.k-search {
+  background: #fff;
+  border: 2px solid var(--pink-soft);
+  box-shadow: var(--shadow-soft);
+  transition: border-color 0.2s, transform 0.2s;
+}
+.k-search:focus-within,
+.k-search:hover {
+  border-color: var(--primary);
+  transform: translateY(-1px);
+}
+
+/* 顶栏虚线胶带分隔 */
+.k-header-line {
+  border-bottom: 2px dashed rgba(255, 143, 171, 0.35);
 }

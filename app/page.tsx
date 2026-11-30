@@ -2,8 +2,10 @@
 
 // F1 + F3 · 首页：上传区（拖拽/粘贴/多选）+ 截图卡片流 + 分类筛选
 // 免登录设计：匿名库 ID 存 localStorage，换浏览器即换库（V0.2 决议 4.3）
+// 可爱风改版（V0.3.1）：手帐贴纸奶油风，吉祥物「库库」，拍立得卡片流——仅换视觉，逻辑不动
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import Mascot from './mascot';
 
 interface CardItem {
   id: string;
@@ -24,22 +26,35 @@ interface PendingItem {
 type Filter = 'all' | 'table' | 'chat' | 'notice' | 'other';
 
 const CATEGORY_LABEL: Record<string, string> = {
-  table: '表格',
-  chat: '聊天',
-  notice: '通知',
-  other: '其他',
-  pending: '识别中',
-  failed: '识别失败',
+  table: '🧾 表格',
+  chat: '💬 聊天',
+  notice: '📣 通知',
+  other: '🎀 其他',
+  pending: '🍳 识别中',
+  failed: '😵 识别失败',
 };
 
 const CATEGORY_STYLE: Record<string, string> = {
-  table: 'bg-blue-50 text-blue-600',
-  chat: 'bg-emerald-50 text-emerald-600',
-  notice: 'bg-amber-50 text-amber-600',
-  other: 'bg-slate-100 text-slate-500',
-  pending: 'bg-violet-50 text-violet-600',
-  failed: 'bg-red-50 text-red-600',
+  table: 'bg-[#E3EDFF] text-[#4A6CF7]',
+  chat: 'bg-[#DDF5EB] text-[#34B98A]',
+  notice: 'bg-[#FFF0D4] text-[#C77B00]',
+  other: 'bg-[#EFE7FA] text-[#8A66C9]',
+  pending: 'bg-[#EDE3FA] text-[#8A66C9]',
+  failed: 'bg-[#FFE3E3] text-[#D9534F]',
 };
+
+// 筛选糖豆：key → [emoji 标签, 激活色 class]
+const FILTERS: [Filter, string, string][] = [
+  ['all', '🍡 全部', 'c-all'],
+  ['table', '🧾 表格', 'c-table'],
+  ['chat', '💬 聊天', 'c-chat'],
+  ['notice', '📣 通知', 'c-notice'],
+  ['other', '🎀 其他', 'c-other'],
+];
+
+// 拍立得卡片的手抖角度与胶带颜色，按序号循环制造手帐感
+const TILTS = [-0.8, 0.7, -0.5, 0.9, -0.6, 0.5];
+const TAPES = ['', 'mint', 'butter', 'sky'];
 
 function getOwnerId(): string {
   let id = localStorage.getItem('jieku_owner_id');
@@ -48,6 +63,44 @@ function getOwnerId(): string {
     localStorage.setItem('jieku_owner_id', id);
   }
   return id;
+}
+
+// 拍立得卡片的公共外观（图片占位底纹 + 内容区）
+function cardStyle(i: number): React.CSSProperties {
+  return {
+    ['--tilt' as string]: `${TILTS[i % TILTS.length]}deg`,
+    animationDelay: `${(i % 8) * 0.05}s`,
+  };
+}
+
+function CardBody({ category, summary, meta }: { category: string; summary: string | null; meta: string }) {
+  return (
+    <div className="px-1 pt-2.5">
+      <span
+        className={`inline-block text-[11px] px-2.5 py-0.5 rounded-full -rotate-2 ${CATEGORY_STYLE[category] ?? CATEGORY_STYLE.other}`}
+      >
+        {CATEGORY_LABEL[category] ?? '🎀 其他'}
+      </span>
+      <p className="mt-2 text-[13px] leading-relaxed line-clamp-2 text-[color:var(--foreground)] min-h-[39px]">
+        {summary || '（无摘要）'}
+      </p>
+      <p className="mt-1.5 text-[11px] text-[color:var(--ink-soft)]">{meta}</p>
+    </div>
+  );
+}
+
+function Shot({ src, alt }: { src?: string; alt: string }) {
+  return (
+    <div
+      className="h-36 rounded-[10px] overflow-hidden"
+      style={{ background: 'repeating-linear-gradient(45deg,#FAF3E7,#FAF3E7 8px,#F5ECDD 8px,#F5ECDD 16px)' }}
+    >
+      {src && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={src} alt={alt} className="h-full w-full object-cover" />
+      )}
+    </div>
+  );
 }
 
 export default function Home() {
@@ -116,7 +169,7 @@ export default function Home() {
     return () => clearTimeout(timer);
   }, [searchQuery, owner]);
 
-  // 识别轮询：卡片流里存在 pending/failed 之外的 pending 态行时，每 3s 拉一次列表刷新终态。
+  // 识别轮询：卡片流里存在 pending 态行时，每 3s 拉一次列表刷新终态。
   // failed 是终态（上传/入库失败留痕），不触发轮询；全部到终态后自动停止。
   const hasAnalyzing = cards.some((c) => c.category === 'pending');
   useEffect(() => {
@@ -191,24 +244,32 @@ export default function Home() {
   return (
     <div className="flex-1 w-full">
       {/* 顶栏 */}
-      <header className="sticky top-0 z-10 bg-white/85 backdrop-blur border-b border-slate-200">
-        <div className="max-w-5xl mx-auto px-6 h-14 flex items-center gap-4">
-          <div className="flex items-baseline gap-2">
-            <span className="text-lg font-bold tracking-wide">
-              截<span className="text-[#4a6cf7]">库</span>
-            </span>
-            <span className="hidden sm:inline text-xs text-slate-400">截图不止是存下，更是用上</span>
+      <header className="sticky top-0 z-10 bg-[#fff8ee]/85 backdrop-blur k-header-line">
+        <div className="max-w-5xl mx-auto px-6 h-[68px] flex items-center gap-4">
+          <div className="flex items-center gap-2.5">
+            <Mascot className="h-9 w-9" />
+            <div>
+              <span className="font-kuaile text-2xl tracking-widest leading-none">
+                截<span className="text-[color:var(--pink-deep)]">库</span>
+              </span>
+              <p className="hidden sm:block text-[11px] text-[color:var(--ink-soft)] leading-tight mt-0.5">
+                截图不止是存下，更是用上 ♪
+              </p>
+            </div>
           </div>
           <div className="flex-1" />
-          <input
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={searchEnabled ? '搜索你的截图库…' : '语义搜索 · 试搜「课表」'}
-            className="w-44 sm:w-64 h-8 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 placeholder:text-slate-400 focus:outline-none focus:border-[#4a6cf7]"
-          />
-          {searching && (
-            <span className="inline-block h-3 w-3 rounded-full border-2 border-[#4a6cf7] border-t-transparent animate-spin" />
-          )}
+          <div className="k-search flex items-center gap-2 rounded-full h-9 px-4 w-44 sm:w-64">
+            <span className="text-sm" aria-hidden>🔍</span>
+            <input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={searchEnabled ? '搜索你的截图库…' : '语义搜索 · 试搜「课表」'}
+              className="flex-1 min-w-0 bg-transparent text-sm text-[color:var(--foreground)] placeholder:text-[color:var(--ink-soft)] focus:outline-none"
+            />
+            {searching && (
+              <span className="inline-block h-3 w-3 rounded-full border-2 border-[color:var(--primary)] border-t-transparent animate-spin" />
+            )}
+          </div>
         </div>
       </header>
 
@@ -229,18 +290,20 @@ export default function Home() {
             if (files.length > 0) handleFiles(files);
           }}
           onClick={() => fileInputRef.current?.click()}
-          className={`rounded-2xl border-2 border-dashed px-6 py-10 text-center cursor-pointer transition-colors ${
-            dragOver
-              ? 'border-[#4a6cf7] bg-blue-50/60'
-              : 'border-slate-300 bg-white hover:border-[#4a6cf7]/60 hover:bg-blue-50/30'
-          }`}
+          className={`k-upload relative px-6 py-9 text-center cursor-pointer ${dragOver ? 'dragover' : ''}`}
         >
-          <div className="text-3xl mb-2">📷</div>
-          <p className="text-sm text-slate-600">
-            拖拽截图到这里，或 <span className="text-[#4a6cf7] font-medium">点击选择文件</span>
-            ，也可以直接 <span className="text-[#4a6cf7] font-medium">Ctrl+V 粘贴</span>
+          <span className="k-sparkle absolute left-[9%] top-[24%] text-lg" aria-hidden>✨</span>
+          <span className="k-sparkle absolute right-[11%] top-[60%] text-lg" style={{ animationDelay: '.8s' }} aria-hidden>✨</span>
+          <span className="k-sparkle absolute right-[22%] top-[18%] text-xs" style={{ animationDelay: '1.4s' }} aria-hidden>✦</span>
+          <Mascot className="mascot-float h-24 w-24 mx-auto mb-1" />
+          <p className="font-kuaile text-xl tracking-wide">
+            把截图丢给库库吧～
+            <span className="text-[color:var(--pink-deep)]">拖进来 / 点这里 / Ctrl+V</span>
+            都可以哦
           </p>
-          <p className="mt-1 text-xs text-slate-400">AI 自动识别内容并归档 · 支持批量 · 单张不超过 10MB</p>
+          <p className="mt-2 text-xs text-[color:var(--ink-soft)]">
+            AI 会帮你认出内容、贴好标签 · 可以一次投喂好几张 · 单张不超过 10MB
+          </p>
           <input
             ref={fileInputRef}
             type="file"
@@ -258,70 +321,51 @@ export default function Home() {
         {/* 搜索态：有搜索词时替换筛选与卡片流 */}
         {searchQuery.trim() ? (
           <div>
-            <h2 className="text-sm text-slate-600 mb-4">
+            <h2 className="font-kuaile text-sm text-[color:var(--ink-soft)] mt-8 mb-4 tracking-wide">
               {searchError ? (
                 <span className="text-red-500">搜索失败：{searchError}</span>
               ) : searching ? (
-                '搜索中…'
+                '🔍 库库正在帮你找…'
               ) : (
-                <>找到 {searchResults?.length ?? 0} 条相关截图</>
+                <>找到 {searchResults?.length ?? 0} 张相关截图 ✨</>
               )}
             </h2>
             {!searching && (searchResults?.length ?? 0) > 0 && (
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-                {searchResults!.map((c) => (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-x-4 gap-y-7">
+                {searchResults!.map((c, i) => (
                   <Link
                     key={c.id}
                     href={`/screenshot/${c.id}`}
-                    className="rounded-xl border border-slate-200 bg-white shadow-sm hover:shadow-md transition-shadow overflow-hidden"
+                    className="k-card relative block"
+                    style={cardStyle(i)}
                   >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={c.imageUrl} alt={c.summary ?? ''} className="h-36 w-full object-cover" />
-                    <div className="p-3">
-                      <span
-                        className={`inline-block text-xs px-2 py-0.5 rounded-full ${CATEGORY_STYLE[c.category] ?? CATEGORY_STYLE.other}`}
-                      >
-                        {CATEGORY_LABEL[c.category] ?? '其他'}
-                      </span>
-                      <p className="mt-2 text-sm text-slate-700 leading-snug line-clamp-2">
-                        {c.summary || '（无摘要）'}
-                      </p>
-                      <p className="mt-1.5 text-xs text-slate-400">
-                        相关度 {Math.round(((c as CardItem & { similarity?: number }).similarity ?? 0) * 100)}%
-                      </p>
-                    </div>
+                    <span className={`k-tape ${TAPES[i % TAPES.length]}`} aria-hidden />
+                    <Shot src={c.imageUrl} alt={c.summary ?? ''} />
+                    <CardBody
+                      category={c.category}
+                      summary={c.summary}
+                      meta={`✨ 相关度 ${Math.round(((c as CardItem & { similarity?: number }).similarity ?? 0) * 100)}%`}
+                    />
                   </Link>
                 ))}
               </div>
             )}
             {!searching && !searchError && (searchResults?.length ?? 0) === 0 && (
-              <div className="mt-16 text-center text-slate-400">
+              <div className="mt-16 text-center text-[color:var(--ink-soft)]">
                 <p className="text-4xl mb-3">🔍</p>
-                <p className="text-sm">没有找到相关截图</p>
+                <p className="text-sm">库里没有相关截图，换个词试试？</p>
               </div>
             )}
           </div>
         ) : (
           <>
-        {/* 分类筛选 */}
-        <div className="mt-8 flex items-center gap-2">
-          {(
-            [
-              ['all', '全部'],
-              ['table', '表格'],
-              ['chat', '聊天'],
-              ['notice', '通知'],
-              ['other', '其他'],
-            ] as [Filter, string][]
-          ).map(([key, label]) => (
+        {/* 分类筛选糖豆 */}
+        <div className="mt-8 mb-5 flex flex-wrap items-center gap-2.5">
+          {FILTERS.map(([key, label, colorClass]) => (
             <button
               key={key}
               onClick={() => setFilter(key)}
-              className={`h-8 px-4 rounded-full text-sm transition-colors ${
-                filter === key
-                  ? 'bg-[#4a6cf7] text-white'
-                  : 'bg-white text-slate-600 border border-slate-200 hover:border-[#4a6cf7]/50'
-              }`}
+              className={`k-chip px-4 py-2 rounded-full text-sm ${filter === key ? `active ${colorClass}` : ''}`}
             >
               {label}
               <span className="ml-1 text-xs opacity-70">
@@ -333,21 +377,21 @@ export default function Home() {
 
         {/* 识别中的占位卡片 */}
         {pending.length > 0 && (
-          <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-            {pending.map((p) => (
-              <div
-                key={p.localUrl}
-                className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden"
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={p.localUrl} alt={p.name} className="h-36 w-full object-cover" />
-                <div className="p-3">
+          <div className="mb-6 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-x-4 gap-y-7">
+            {pending.map((p, i) => (
+              <div key={p.localUrl} className="k-card relative" style={cardStyle(i)}>
+                <span className={`k-tape ${TAPES[i % TAPES.length]}`} aria-hidden />
+                <div className="h-36 rounded-[10px] overflow-hidden">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={p.localUrl} alt={p.name} className="h-full w-full object-cover" />
+                </div>
+                <div className="px-1 pt-2.5">
                   {p.status === 'failed' ? (
-                    <p className="text-xs text-red-500 leading-relaxed">识别失败：{p.error}</p>
+                    <p className="text-xs text-red-500 leading-relaxed">😵 识别失败：{p.error}</p>
                   ) : (
-                    <p className="text-xs text-slate-400 flex items-center gap-2">
-                      <span className="inline-block h-3 w-3 rounded-full border-2 border-[#4a6cf7] border-t-transparent animate-spin" />
-                      {p.status === 'uploading' ? '上传中…' : 'AI 识别归档中…'}
+                    <p className="text-xs text-[color:var(--ink-soft)] flex items-center gap-2">
+                      <span className="inline-block h-3 w-3 rounded-full border-2 border-[color:var(--primary)] border-t-transparent animate-spin" />
+                      {p.status === 'uploading' ? '投喂中…' : '库库正在看…'}
                     </p>
                   )}
                 </div>
@@ -358,36 +402,29 @@ export default function Home() {
 
         {/* 卡片流 */}
         {shown.length > 0 ? (
-          <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-            {shown.map((c) => (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-x-4 gap-y-7">
+            {shown.map((c, i) => (
               <Link
                 key={c.id}
                 href={`/screenshot/${c.id}`}
-                className="group rounded-xl border border-slate-200 bg-white shadow-sm hover:shadow-md transition-shadow overflow-hidden"
+                className="k-card relative block"
+                style={cardStyle(i)}
               >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={c.imageUrl} alt={c.summary ?? ''} className="h-36 w-full object-cover" />
-                <div className="p-3">
-                  <span
-                    className={`inline-block text-xs px-2 py-0.5 rounded-full ${CATEGORY_STYLE[c.category] ?? CATEGORY_STYLE.other}`}
-                  >
-                    {CATEGORY_LABEL[c.category] ?? '其他'}
-                  </span>
-                  <p className="mt-2 text-sm text-slate-700 leading-snug line-clamp-2 group-hover:text-slate-900">
-                    {c.summary || '（无摘要）'}
-                  </p>
-                  <p className="mt-1.5 text-xs text-slate-400">
-                    {new Date(c.createdAt).toLocaleString('zh-CN', { hour12: false })}
-                  </p>
-                </div>
+                <span className={`k-tape ${TAPES[i % TAPES.length]}`} aria-hidden />
+                <Shot src={c.imageUrl} alt={c.summary ?? ''} />
+                <CardBody
+                  category={c.category}
+                  summary={c.summary}
+                  meta={new Date(c.createdAt).toLocaleString('zh-CN', { hour12: false })}
+                />
               </Link>
             ))}
           </div>
         ) : (
           pending.length === 0 && (
-            <div className="mt-16 text-center text-slate-400">
-              <p className="text-4xl mb-3">🗂️</p>
-              <p className="text-sm">还没有截图。上传第一张，让它变成能用的数据。</p>
+            <div className="mt-16 text-center text-[color:var(--ink-soft)]">
+              <Mascot className="h-16 w-16 mx-auto mb-3 opacity-80" />
+              <p className="text-sm">还没有截图。丢第一张给库库，让它变成能用的数据。</p>
             </div>
           )
         )}
