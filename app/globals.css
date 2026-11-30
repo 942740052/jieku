@@ -1,0 +1,23 @@
+@import "tailwindcss";
+
+/* 截库 · 简约浅色质感 + 科技蓝主色（V0.3 决议）
+   主色 #4A6CF7；不做暗色适配，保持一致的浅色体验 */
+:root {
+  --background: #f7f8fa;
+  --foreground: #1a1d26;
+  --primary: #4a6cf7;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans), "PingFang SC", "Microsoft YaHei", sans-serif;
+}
