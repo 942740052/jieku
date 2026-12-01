@@ -16,6 +16,12 @@ import {
   type ChatTodo,
 } from '@/lib/convert';
 
+// 文件名时间戳在组件外生成：react-hooks/purity 规则不允许 render 作用域内出现 Date.now()，
+// 抽到组件外的纯辅助函数后，实际调用时机仍是点击时刻，行为不变。
+function stamp(prefix: string, ext: string): string {
+  return `${prefix}-${Date.now()}.${ext}`;
+}
+
 export default function ConvertButtons({
   category,
   structured,
@@ -47,7 +53,7 @@ export default function ConvertButtons({
       <button
         className="k-candy xls"
         onClick={guard(() =>
-          downloadBlob(buildExcelBlob(rows), `截库-表格-${Date.now()}.xlsx`),
+          downloadBlob(buildExcelBlob(rows), stamp('截库-表格', 'xlsx')),
         )}
       >
         📊 导出 Excel（{rows.length - 1} 行）
@@ -82,7 +88,7 @@ export default function ConvertButtons({
           className="k-candy dl"
           disabled={todos.length === 0}
           onClick={guard(() =>
-            downloadText(buildTodoText(todos), `截库-待办-${Date.now()}.md`, 'text/markdown'),
+            downloadText(buildTodoText(todos), stamp('截库-待办', 'md'), 'text/markdown'),
           )}
         >
           ⬇️ 下载待办
@@ -99,7 +105,7 @@ export default function ConvertButtons({
       <button
         className="k-candy ics"
         onClick={guard(() =>
-          downloadText(buildIcsText(events), `截库-日历-${Date.now()}.ics`, 'text/calendar'),
+          downloadText(buildIcsText(events), stamp('截库-日历', 'ics'), 'text/calendar'),
         )}
       >
         📅 下载日历（{events.length} 个日程）
