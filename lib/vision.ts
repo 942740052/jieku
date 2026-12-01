@@ -8,6 +8,12 @@
 // 1. 输出截断：glm-4v-flash max_tokens 上限 1024（显式传更大值 API 报错 1210），
 //    长表格 JSON 超限时 finish_reason=length 被截断 → 解析失败 → 截断修复器回溯闭合兜底；
 // 2. 偶发输出数组（```json\n[{...}]）而非单对象 → 解析后归一化取含 category 的元素。
+// 2026-12-01 取证新增三类（均已有确定性兜底，见 normalizeStructured / normalizeTableRows）：
+// 3. rows 被多套一层壳：structured: { table: { rows } } → 详情页"无表格数据"；
+// 4. 行宽漂移：某格被拆成多格 → Excel 导出整列右移溢出；
+// 5. 通知 events 的 start/end 全空 → "下载日历"生成空日程（convert.ensureNoticeEvents 兜底）。
+
+import { normalizeTableRows } from './convert';
 
 export type ScreenshotCategory = 'table' | 'chat' | 'notice' | 'other';
 
@@ -45,9 +51,11 @@ structured 字段要求：
   3. 含空列的行最易错位：先把这一行从左到右逐列"点名"（第 1 列是什么、第 2 列是什么……数到 N 列为止），空格用 "" 占位，再按这个顺序输出；
   4. 单元格内有多行内容（如课名、教室、周次）时，它们属于同一格，合并成一个字符串并用空格连接；
   5. 空单元格输出空字符串 ""，不得用相邻格内容补位，也不得跳过空格导致后面内容左移；
-  6. 只抄写图中实际存在的内容，禁止推测、补全或整理格式。
-- 聊天类（chat）：输出 {"messages": [{"speaker": "...", "content": "...", "time": "..."}], "todos": [{"task": "需要人做的事，祈使句短句", "deadline": "截图中的截止时间原文，没有则空字符串", "source": "来自哪条消息的说话人"}]}，todos 只提取明确需要行动的事项（通知、任务、提醒），闲聊不要进 todos，没有则输出 []；
-- 通知类（notice）：输出 {"title": "...", "events": [{"summary": "事项名", "start": "YYYY-MM-DD HH:mm", "end": "YYYY-MM-DD HH:mm"}], "deadlines": ["原文摘录"]}，start/end 用 24 小时制 ISO 格式，截图未给日期的部分按上下文推断补全年份日期，无法推断的字段输出空字符串；
+  6. 只抄写图中实际存在的内容，禁止推测、补全或整理格式；
+  7. 跨行/跨列的合并单元格：内容写入它覆盖的起始格，其余被覆盖的格输出 ""，行宽始终保持 N；
+  8. 输出前自查：逐行数一遍格数，必须全部等于 N，宁可留空格 "" 也不得多列或少列。
+- 聊天类（chat）：输出 {"messages": [{"speaker": "...", "content": "...", "time": "..."}], "todos": [{"task": "需要人做的事，祈使句短句", "deadline": "截图中的截止时间原文，没有则空字符串", "source": "来自哪条消息的说话人"}]}，todos 只提取明确需要行动的事项（通知、任务、提醒），闲聊不要进 todos，没有则输出 []；source 必须是发言人名字/昵称，禁止填"聊天""群聊"等泛词；deadline 只能取自截图内出现的文字；
+- 通知类（notice）：输出 {"title": "...", "events": [{"summary": "事项名", "start": "YYYY-MM-DD HH:mm", "end": "YYYY-MM-DD HH:mm"}], "deadlines": ["原文摘录"]}，start/end 用 24 小时制 ISO 格式；正文里出现的每个时间段必须单独成一条 event 且 start/end 尽量齐全（如"第一轮 12月8日10:00 至 12月12日17:00"是一条 event），禁止把有时间的内容输出成空字符串；确实无时间才允许 ""；截图未给日期的部分按上下文推断补全年份日期，无法推断的字段输出空字符串；
 - 其他（other）：输出 {}`;
 
 // ---------- JSON 容错修复 ----------
@@ -210,7 +218,7 @@ async function analyzeWithRetries(
         rateAttempts++;
         if (rateAttempts >= MAX_RATE_RETRY) throw e;
         await new Promise((r) => setTimeout(r, rateAttempts * 5000)); // 5s → 10s
-      } else if (msg.includes('无法解析为 JSON')) {
+      } else if (msg.includes('无法解析为 JSON') || msg.includes('表格识别为空')) {
         parseAttempts++;
         if (parseAttempts >= MAX_PARSE_RETRY) throw e;
       } else {
@@ -280,10 +288,32 @@ async function analyzeScreenshotOnce(
       ? p.summary.trim()
       : extractedText.replace(/\s+/g, ' ').trim().slice(0, 30);
 
-  // structured 键归一化：部分模型会把 rows 直接放顶层而非 structured 内（实测 glm-4.6v-flash）
-  const structured =
-    (p.structured as object | undefined) ??
-    (p.rows !== undefined ? { rows: p.rows } : {});
+  // structured 形态归一化（2026-12-01 线上取证）：
+  // ① 部分模型把 rows 直接放顶层而非 structured 内；② 偶发多套一层壳 structured: { table: { rows } }；
+  // ③ table 直接输出二维数组。统一归位到 structured.rows，再走行宽归一化（矩形化+去空行）。
+  const rawStructured =
+    (p.structured as Record<string, unknown> | undefined) ??
+    ({ } as Record<string, unknown>);
+  const normalizedStructured: Record<string, unknown> = { ...rawStructured };
+  if (!Array.isArray(normalizedStructured.rows)) {
+    const nestedTable = normalizedStructured.table as unknown;
+    if (Array.isArray(nestedTable) && nestedTable.some((r) => Array.isArray(r))) {
+      normalizedStructured.rows = nestedTable; // table 直接是二维数组
+    } else if (nestedTable && typeof nestedTable === 'object' && Array.isArray((nestedTable as Record<string, unknown>).rows)) {
+      normalizedStructured.rows = (nestedTable as Record<string, unknown>).rows; // { table: { rows } }
+    } else if (Array.isArray(p.rows)) {
+      normalizedStructured.rows = p.rows; // 顶层 rows
+    }
+  }
+  if (category === 'table') {
+    if (Array.isArray(normalizedStructured.rows) && (normalizedStructured.rows as unknown[]).some((r) => Array.isArray(r))) {
+      normalizedStructured.rows = normalizeTableRows(normalizedStructured.rows as unknown[]);
+    } else {
+      // 表格行为空属可重试失败（同一张图重试常能读出），交由 analyzeWithRetries 处理
+      throw new Error('表格识别为空（rows 缺失）');
+    }
+  }
+  const structured = normalizedStructured as object;
 
   return {
     result: {
