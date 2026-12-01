@@ -62,7 +62,7 @@ export default async function ScreenshotDetail(props: {
 
   const imageUrl = getPublicImageUrl(data.storage_path);
   const structured = data.structured ?? {};
-  const digest = buildDigest(data.category, structured);
+  const digest = buildDigest(data.category, structured, data.extracted_text ?? '');
 
   return (
     <div className="flex-1 w-full">
@@ -117,7 +117,11 @@ export default async function ScreenshotDetail(props: {
             </div>
 
             {/* 一键转换（F5） */}
-            <ConvertButtons category={data.category} structured={structured} />
+            <ConvertButtons
+              category={data.category}
+              structured={structured}
+              extractedText={data.extracted_text ?? ''}
+            />
 
             {/* 库库划重点：本地提炼，原文随时可查 */}
             {data.category !== 'pending' && data.category !== 'failed' && (

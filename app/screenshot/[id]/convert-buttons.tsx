@@ -13,6 +13,7 @@ import {
   asTableRows,
   asChatTodos,
   asNoticeEvents,
+  ensureNoticeEvents,
   type ChatTodo,
 } from '@/lib/convert';
 
@@ -25,9 +26,11 @@ function stamp(prefix: string, ext: string): string {
 export default function ConvertButtons({
   category,
   structured,
+  extractedText = '',
 }: {
   category: string;
   structured: unknown;
+  extractedText?: string;
 }) {
   const [copied, setCopied] = useState(false);
   const [showTodos, setShowTodos] = useState(false);
@@ -35,7 +38,8 @@ export default function ConvertButtons({
 
   const rows = asTableRows(structured);
   const todos = asChatTodos(structured);
-  const events = asNoticeEvents(structured);
+  // 旧数据兼容：events 时间全空时用识别原文正则兜底补时间（确定性逻辑，不调模型）
+  const events = ensureNoticeEvents(asNoticeEvents(structured), extractedText);
 
   const guard = (fn: () => void) => () => {
     try {
