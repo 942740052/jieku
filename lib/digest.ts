@@ -2,7 +2,7 @@
 // 设计约束与 convert.ts 一致：纯本地生成，点击/渲染时不调模型；
 // 只做"提炼"不做"改写"，截图原文永远原样保留（详情页折叠层展示）。
 
-import { asChatTodos, asNoticeEvents, asTableRows, type ChatTodo, type NoticeEvent } from './convert';
+import { asChatTodos, asNoticeEvents, asTableRows, ensureNoticeEvents, type ChatTodo, type NoticeEvent } from './convert';
 
 export type DigestTagColor = 'mint' | 'butter' | 'sky' | 'lilac';
 
@@ -32,7 +32,7 @@ function prettyDateTime(iso?: string): string | undefined {
   return `${+m[2]}月${+m[3]}日 ${m[4]}:${m[5]}`;
 }
 
-export function buildDigest(category: string, structured: unknown): DigestItem[] {
+export function buildDigest(category: string, structured: unknown, extractedText?: string): DigestItem[] {
   // 表格：规模概览 + 列头点名（数据来自 rows 首行原文）
   if (category === 'table') {
     const rows = asTableRows(structured);
@@ -66,9 +66,12 @@ export function buildDigest(category: string, structured: unknown): DigestItem[]
     }));
   }
 
-  // 通知：日程时间轴
+  // 通知：日程时间轴（start/end 全空时用 extractedText 正则兜底补时间，见 convert.ensureNoticeEvents）
   if (category === 'notice') {
-    const events: NoticeEvent[] = asNoticeEvents(structured);
+    const events: NoticeEvent[] = ensureNoticeEvents(
+      asNoticeEvents(structured),
+      extractedText ?? '',
+    );
     if (events.length === 0) return [EMPTY_ITEM];
     return events.map((e, i) => ({
       tag: e.summary || '日程',

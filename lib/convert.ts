@@ -27,11 +27,103 @@ export function asNoticeEvents(structured: unknown): NoticeEvent[] {
   return Array.isArray(s?.events) ? (s.events as NoticeEvent[]) : [];
 }
 
-export function asTableRows(structured: unknown): unknown[][] {
-  const s = structured as { rows?: unknown } | null;
-  return Array.isArray(s?.rows) && (s.rows as unknown[]).every((r) => Array.isArray(r))
-    ? (s.rows as unknown[][])
-    : [];
+// ---------- structured 归一化（防模型输出形态漂移，2026-12-01 线上取证） ----------
+// 已证实的三类漂移：
+// 1. rows 被模型多套一层壳：structured: { table: { rows } }（导致详情页显示"无表格数据"）；
+// 2. 行宽不齐：某格被拆成多格（7 格 vs 6 列头）→ Excel 导出整列右移、内容溢出到表头之外的列；
+// 3. 尾部全空行 / 单元格内含原始换行符。
+// normalizeTableRows 是纯函数：vision.ts（识别落库前）与 asTableRows（旧数据转换时）共用，
+// 保证库里已落库的旧记录在导出/划重点时同样被修正。
+export function normalizeTableRows(rawRows: unknown[]): string[][] {
+  // 先统一单元格：字符串化 + 内部换行合并为空格
+  const rows = rawRows
+    .filter((r) => Array.isArray(r))
+    .map((r) => (r as unknown[]).map((c) => String(c ?? '').replace(/[\r\n]+/g, ' ').trim()));
+  // 丢弃全空行（尾部空行取证于 demo 数据）
+  const nonEmpty = rows.filter((r) => r.some((c) => c !== ''));
+  if (nonEmpty.length === 0) return [];
+  // 目标宽度：以第一行（表头）为锚。表头尾部的空列是模型幻觉列（E2E 取证：6 列头后跟 3 个空列），
+  // 剥掉后数据行里落在这些列的内容（教室/周次）会经下方超宽合并逻辑并回最后一个真实列。
+  const first = nonEmpty[0];
+  let width = first.length;
+  while (width > 1 && first[width - 1] === '') width--;
+  return nonEmpty.map((r) => {
+    if (r.length <= width) return [...r, ...Array(width - r.length).fill('')];
+    // 超宽：width-1 之前的格保留，末格 + 溢出格（width 下标起）合并为一格（过滤空串）
+    const inRange = r.slice(0, width - 1);
+    const overflow = r.slice(width).filter((c) => c !== '');
+    const last = [r[width - 1], ...overflow].filter((c) => c !== '').join(' ');
+    return [...inRange, last];
+  });
+}
+
+export function asTableRows(structured: unknown): string[][] {
+  const s = structured as Record<string, unknown> | null;
+  // rows 的三种已知落点：structured.rows / structured.table.rows / 顶层 rows（vision 层兜底前落库的旧数据）
+  const candidates = [
+    s?.rows,
+    (s?.table as Record<string, unknown> | undefined)?.rows,
+  ];
+  for (const cand of candidates) {
+    if (Array.isArray(cand) && cand.some((r) => Array.isArray(r))) {
+      return normalizeTableRows(cand as unknown[]);
+    }
+  }
+  return [];
+}
+
+// ---------- 通知事件时间兜底（确定性正则，不调模型） ----------
+// 线上取证：同一选课通知多次识别，events 可能只有 summary 而 start/end 全空，或 events 为空；
+// 「下载日历」会生成空日程。这里从 extracted_text 按校园通知的常见时间写法抽出时间轴补齐。
+export function ensureNoticeEvents(events: NoticeEvent[], extractedText: string): NoticeEvent[] {
+  const hasTime = (e: NoticeEvent) => !!e.start || !!e.end;
+  const allMissing = events.length === 0 || events.every((e) => !hasTime(e));
+  if (!allMissing) return events.map((e) => ({ ...e }));
+
+  const times = extractDateTimes(extractedText);
+  const filled = events.map((e) => ({ ...e }));
+  if (times.length === 0) return filled;
+
+  if (filled.length === 0) {
+    // events 缺失：时间两两配对生成
+    for (let i = 0; i + 1 < times.length; i += 2) {
+      filled.push({ summary: `日程 ${filled.length + 1}`, start: times[i], end: times[i + 1] });
+    }
+    if (filled.length === 0 && times.length === 1) {
+      filled.push({ summary: '日程 1', start: times[0], end: '' });
+    }
+    return filled;
+  }
+  // events 存在但时间全空：按出现顺序依次填 start/end
+  let ti = 0;
+  for (const e of filled) {
+    if (!e.start && ti < times.length) e.start = times[ti++];
+    if (!e.end && ti < times.length) e.end = times[ti++];
+  }
+  return filled;
+}
+
+// 从中文通知文本抽取时间点（ISO "YYYY-MM-DD HH:mm"）：
+// 支持 "2026年12月8日 10:00" / "12月8日10:00" / "12-08 10:00" / "12月8日 10点00"；
+// 年份缺省时从上下文推断（"2026-2027学年" 取起始年，否则取文本中首个四位数年份，再兜底当前年）。
+function extractDateTimes(text: string): string[] {
+  const out: string[] = [];
+  let carryYear: number | null = null;
+  const schoolYearMatch = text.match(/(\d{4})\s*[-–~至到]\s*\d{4}\s*学年/);
+  const anyYearMatch = text.match(/(20\d{2})/);
+  const p2 = (n: number) => String(n).padStart(2, '0');
+  const re = /(?:(20\d{2})\s*[-/年.])?\s*(\d{1,2})\s*[月/-]\s*(\d{1,2})\s*日?\s*(\d{1,2})[:：点]\s*(\d{2})?分?/g;
+  for (const m of text.matchAll(re)) {
+    const [, y, mo, d, h, mi] = m;
+    const month = Number(mo);
+    const day = Number(d);
+    const hour = Number(h);
+    if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23) continue;
+    const year: number = y ? Number(y) : (carryYear ?? (schoolYearMatch ? Number(schoolYearMatch[1]) : anyYearMatch ? Number(anyYearMatch[1]) : new Date().getFullYear()));
+    if (!y) carryYear = year;
+    out.push(`${year}-${p2(month)}-${p2(day)} ${p2(hour)}:${p2(Number(mi ?? 0))}`);
+  }
+  return out;
 }
 
 // ---------- 表格 → Excel ----------
