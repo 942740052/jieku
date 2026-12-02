@@ -1,9 +1,10 @@
 // 归一化层回归测试：node scripts/test-normalize.mts
-// 覆盖 2026-12-01 线上取证的三类模型输出漂移 + 通知时间兜底
+// 覆盖 2026-12-01 线上取证的三类模型输出漂移 + 通知时间兜底 + 2026-12-03 列宽自适应
 import {
   normalizeTableRows,
   asTableRows,
   ensureNoticeEvents,
+  buildExcelBlob,
   type NoticeEvent,
 } from '../lib/convert.ts';
 
@@ -88,6 +89,22 @@ assert('第二条是补选时段', got6[1]?.start === '2026-12-15 10:00' && got6
 // 案例 7：时间正常时不改动
 const ev7: NoticeEvent[] = [{ summary: '预选', start: '2026-12-08 10:00', end: '2026-12-12 17:00' }];
 assert('时间正常 → 原样返回', ensureNoticeEvents(ev7, text)[0]?.start === '2026-12-08 10:00');
+
+console.log('== buildExcelBlob 列宽自适应 ==');
+// 线上取证：默认 8.5 字符宽导致长中文单元格截断/视觉溢出，被误读为"错位散乱"
+const blob = buildExcelBlob([
+  ['节次', '周一', '周五'],
+  ['1-2节 08:00', '高等数学（下） 教1-201 1-16周', '形势与政策 教2-108 1-8周'],
+  ['3-4节 10:00', '数据结构 教3-104', ''],
+]);
+assert('blob 非空', blob.size > 200, blob.size);
+const XLSX_READ = await import('xlsx');
+const wb = XLSX_READ.read(await blob.arrayBuffer(), { type: 'array', cellStyles: true });
+const ws = wb.Sheets[wb.SheetNames[0]];
+const cols = ws['!cols'] as { wch: number }[] | undefined;
+assert('!cols 已设置', Array.isArray(cols) && cols.length === 3, JSON.stringify(cols));
+assert('长内容列宽度足够（>=30）', !!cols && cols[1].wch >= 30, cols?.[1]);
+assert('窄内容列不低于 10', !!cols && cols[2].wch >= 10 && cols[2].wch <= 48, cols?.[2]);
 
 console.log(failed === 0 ? '\n全部通过 ✅' : `\n${failed} 项失败 ❌`);
 process.exit(failed === 0 ? 0 : 1);
