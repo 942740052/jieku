@@ -127,8 +127,19 @@ function extractDateTimes(text: string): string[] {
 }
 
 // ---------- 表格 → Excel ----------
+// 列宽自适应（2026-12-03 线上取证）：不设列宽时 Excel 用默认 8.5 字符宽，中文长单元格
+// （"高等数学（下） 教1-201 1-16周"约 30 字符宽）被截断、或在右侧空格时视觉溢出到相邻列，
+// 看起来像"内容错位散乱"。按每列最长内容估算宽度（CJK 记 2 字符），下限 10、上限 48。
 export function buildExcelBlob(rows: unknown[][], sheetName = 'Sheet1'): Blob {
   const worksheet = XLSX.utils.aoa_to_sheet(rows);
+  const displayWidth = (s: string) =>
+    [...s].reduce((w, ch) => w + (ch.charCodeAt(0) > 255 ? 2 : 1), 0);
+  const colCount = rows.reduce((m, r) => Math.max(m, r.length), 0);
+  worksheet['!cols'] = Array.from({ length: colCount }, (_, c) => {
+    let max = 0;
+    for (const r of rows) max = Math.max(max, displayWidth(String(r[c] ?? '')));
+    return { wch: Math.min(Math.max(max + 2, 10), 48) };
+  });
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);
   const buf: ArrayBuffer = XLSX.write(workbook, { type: 'array', bookType: 'xlsx' });
