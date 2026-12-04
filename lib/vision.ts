@@ -13,7 +13,7 @@
 // 4. 行宽漂移：某格被拆成多格 → Excel 导出整列右移溢出；
 // 5. 通知 events 的 start/end 全空 → "下载日历"生成空日程（convert.ensureNoticeEvents 兜底）。
 
-import { normalizeTableRows } from './convert';
+import { normalizeTableRows, buildTableRowsFromCells } from './convert';
 
 export type ScreenshotCategory = 'table' | 'chat' | 'notice' | 'other';
 
@@ -45,15 +45,14 @@ const ANALYZE_PROMPT = `你是截图归档助手。请分析这张截图，严�
   "structured": {}
 }
 structured 字段要求：
-- 表格类（table）：输出 {"rows": [[...], [...]]}，第一行必须是表头原文（列头文字逐格抄写，这是强制要求，不得省略）。读表纪律（严格遵守）：
-  1. 先读表头确定列数 N，之后每一行数组长度都必须等于 N，不得增删列；
-  2. 逐行从左到右逐格读取，视线随列头走，禁止把某一格的内容写到相邻列；
-  3. 含空列的行最易错位：先把这一行从左到右逐列"点名"（第 1 列是什么、第 2 列是什么……数到 N 列为止），空格用 "" 占位，再按这个顺序输出；
-  4. 单元格内有多行内容（如课名、教室、周次）时，它们属于同一格，合并成一个字符串并用空格连接；
-  5. 空单元格输出空字符串 ""，不得用相邻格内容补位，也不得跳过空格导致后面内容左移；
-  6. 只抄写图中实际存在的内容，禁止推测、补全或整理格式；
-  7. 跨行/跨列的合并单元格：内容写入它覆盖的起始格，其余被覆盖的格输出 ""，行宽始终保持 N；
-  8. 输出前自查：逐行数一遍格数，必须全部等于 N，宁可留空格 "" 也不得多列或少列。
+- 表格类（table）：输出 {"headers": ["第1列列头原文", ...], "row_labels": ["第1行首列原文", ...], "cells": [{"r": 行号, "c": 列号, "text": "该格完整内容"}]}。这是坐标式表格，规则（严格遵守）：
+  1. headers：逐格照抄列头文字（如"节次 周一 周二 周三 周四 周五"），列数以图中实际列头为准；
+  2. row_labels：照抄每行第一列（节次/时间列）的值，如"1-2节 08:00"，行数以图中实际数据行为准；
+  3. cells：从第一行数据起，逐行逐格看图。每个非空格子输出一条 {"r": 数据行下标(从0起), "c": 列下标(从0起,首列=0), "text": "格内全部内容合并为一个字符串"}；空格子不输出任何记录；
+  4. 写 c 之前必须先看该格正上方的列头是星期几/哪一列——先定位列头再写坐标，严禁按"下一个格子"的惯性顺延；
+  5. 遇到空格子直接跳过，禁止把后面格子的内容挪到前面的空位；
+  6. 一格内有多行内容（课程/教室/周次）全部合并进同一个 text；
+  7. 只抄图中实际存在的内容，禁止推测补全；输出前自查：每条 cells 的 c 与该格列头是否对应。
 - 聊天类（chat）：输出 {"messages": [{"speaker": "...", "content": "...", "time": "..."}], "todos": [{"task": "需要人做的事，祈使句短句", "deadline": "截图中的截止时间原文，没有则空字符串", "source": "来自哪条消息的说话人"}]}，todos 只提取明确需要行动的事项（通知、任务、提醒），闲聊不要进 todos，没有则输出 []；source 必须是发言人名字/昵称，禁止填"聊天""群聊"等泛词；deadline 只能取自截图内出现的文字；
 - 通知类（notice）：输出 {"title": "...", "events": [{"summary": "事项名", "start": "YYYY-MM-DD HH:mm", "end": "YYYY-MM-DD HH:mm"}], "deadlines": ["原文摘录"]}，start/end 用 24 小时制 ISO 格式；正文里出现的每个时间段必须单独成一条 event 且 start/end 尽量齐全（如"第一轮 12月8日10:00 至 12月12日17:00"是一条 event），禁止把有时间的内容输出成空字符串；确实无时间才允许 ""；截图未给日期的部分按上下文推断补全年份日期，无法推断的字段输出空字符串；
 - 其他（other）：输出 {}`;
@@ -88,6 +87,13 @@ function sanitizeJsonControlChars(text: string): string {
   }
   return out;
 }
+
+// ---------- 坐标式表格重建 ----------
+// buildTableRowsFromCells 在 lib/convert.ts（纯函数，与 normalizeTableRows 同居一处）。
+// 取证背景（2026-12-03）：模型逐行抄二维数组时，遇到空格会"惯性顺延"把后续内容左移一格
+// （课表 3-4节 周三空 → 操作系统被顶到周三列），缩略图场景整列错位更严重。
+// 提示词已改为坐标式输出（cells 带 r/c，格子自描述，左移结构性不可能），此处优先重建；
+// 旧格式（rows 二维数组）仍被接受作为兜底——模型偶发不按新格式输出。
 
 export function parseVisionJson(text: string): object | null {
   const stripped = text.trim().replace(/^```(json)?\s*/i, '').replace(/```\s*$/, '');
@@ -283,10 +289,16 @@ async function analyzeScreenshotOnce(
       : JSON.stringify(p.extracted_text ?? '', null, 2);
 
   // 摘要兜底：模型偶发漏掉 summary（线上空白卡取证），从识别文本取前 30 字补位
-  const summary =
+  let summary =
     typeof p.summary === 'string' && p.summary.trim()
       ? p.summary.trim()
       : extractedText.replace(/\s+/g, ' ').trim().slice(0, 30);
+  // 页面自反截图提示（2026-12-03 取证）：用户会把截库详情页再截图上传，此时课表等正文
+  // 只是页面里的缩略图，识别精度骤降。识别文本含 ≥3 个应用 UI 标记时在摘要前缀提醒。
+  const UI_MARKERS = ['返回截库', '一键转换', '识别内容', '归档于', '库库划重点', '结构化数据', '拍立得'];
+  if (UI_MARKERS.filter((m) => extractedText.includes(m)).length >= 3) {
+    summary = `⚠️疑似截库页面截图 ${summary}`;
+  }
 
   // structured 形态归一化（2026-12-01 线上取证）：
   // ① 部分模型把 rows 直接放顶层而非 structured 内；② 偶发多套一层壳 structured: { table: { rows } }；
@@ -306,7 +318,14 @@ async function analyzeScreenshotOnce(
     }
   }
   if (category === 'table') {
-    if (Array.isArray(normalizedStructured.rows) && (normalizedStructured.rows as unknown[]).some((r) => Array.isArray(r))) {
+    // 坐标式优先（cells 带 r/c，结构性防左移），失败再走 rows 二维数组兜底
+    const fromCells = buildTableRowsFromCells(normalizedStructured, p);
+    if (fromCells) {
+      delete normalizedStructured.headers;
+      delete normalizedStructured.row_labels;
+      delete normalizedStructured.cells;
+      normalizedStructured.rows = fromCells;
+    } else if (Array.isArray(normalizedStructured.rows) && (normalizedStructured.rows as unknown[]).some((r) => Array.isArray(r))) {
       normalizedStructured.rows = normalizeTableRows(normalizedStructured.rows as unknown[]);
     } else {
       // 表格行为空属可重试失败（同一张图重试常能读出），交由 analyzeWithRetries 处理

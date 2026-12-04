@@ -72,6 +72,41 @@ export function asTableRows(structured: unknown): string[][] {
   return [];
 }
 
+// ---------- 坐标式表格重建（2026-12-03） ----------
+// 取证：模型逐行抄二维数组时，遇到空格会"惯性顺延"把后续内容左移一格（课表 3-4节 周三为空，
+// 操作系统被顶到周三列）。坐标式输出（cells 带 r/c）让每个格子自描述，左移在结构上不可能发生；
+// 本函数把 {headers, row_labels, cells} 确定性重建为矩形 rows。
+export function buildTableRowsFromCells(
+  rec: Record<string, unknown>,
+  top: Record<string, unknown> = rec,
+): string[][] | null {
+  const headersRaw = Array.isArray(rec.headers) ? rec.headers : top.headers;
+  const labelsRaw = Array.isArray(rec.row_labels) ? rec.row_labels : top.row_labels;
+  const cellsRaw = Array.isArray(rec.cells) ? rec.cells : top.cells;
+  if (!Array.isArray(headersRaw) || !Array.isArray(labelsRaw) || !Array.isArray(cellsRaw)) return null;
+  const headers = (headersRaw as unknown[]).map((h) => String(h ?? '').replace(/[\r\n]+/g, ' ').trim());
+  const labels = (labelsRaw as unknown[]).map((l) => String(l ?? '').replace(/[\r\n]+/g, ' ').trim());
+  if (headers.length === 0 || labels.length === 0) return null;
+  const grid = labels.map(() => headers.map(() => ''));
+  for (const cell of cellsRaw as unknown[]) {
+    if (!cell || typeof cell !== 'object') continue;
+    const cRec = cell as Record<string, unknown>;
+    const r = Number(cRec.r);
+    const c = Number(cRec.c);
+    if (!Number.isInteger(r) || !Number.isInteger(c)) continue;
+    if (r < 0 || r >= labels.length || c < 0 || c >= headers.length) continue; // 越界格丢弃
+    const text = String(cRec.text ?? '').replace(/[\r\n]+/g, ' ').trim();
+    if (!text) continue;
+    grid[r][c] = grid[r][c] ? `${grid[r][c]} ${text}` : text; // 同格多条合并
+  }
+  // 首列兜底：提示词要求 cells 只输出 c>=1，模型全输出或全不输出时都由 row_labels 补/让位
+  labels.forEach((label, i) => {
+    if (label && !grid[i][0]) grid[i][0] = label;
+  });
+  if (grid.every((row) => row.every((v) => v === ''))) return null;
+  return [headers, ...grid];
+}
+
 // ---------- 通知事件时间兜底（确定性正则，不调模型） ----------
 // 线上取证：同一选课通知多次识别，events 可能只有 summary 而 start/end 全空，或 events 为空；
 // 「下载日历」会生成空日程。这里从 extracted_text 按校园通知的常见时间写法抽出时间轴补齐。

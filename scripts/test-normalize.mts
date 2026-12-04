@@ -7,6 +7,7 @@ import {
   buildExcelBlob,
   type NoticeEvent,
 } from '../lib/convert.ts';
+import { buildTableRowsFromCells } from '../lib/convert.ts';
 
 let failed = 0;
 function assert(name: string, cond: boolean, detail?: unknown) {
@@ -105,6 +106,51 @@ const cols = ws['!cols'] as { wch: number }[] | undefined;
 assert('!cols 已设置', Array.isArray(cols) && cols.length === 3, JSON.stringify(cols));
 assert('长内容列宽度足够（>=30）', !!cols && cols[1].wch >= 30, cols?.[1]);
 assert('窄内容列不低于 10', !!cols && cols[2].wch >= 10 && cols[2].wch <= 48, cols?.[2]);
+
+console.log('== buildTableRowsFromCells 坐标式重建 ==');
+// 线上取证：二维数组逐行抄写时空格被惯性顺延（3-4节周三空→操作系统顶到周三列）。
+// 坐标式 cells 让格子自描述，结构性防左移。
+const coord = {
+  headers: ['节次', '周一', '周二', '周三', '周四', '周五'],
+  row_labels: ['1-2节 08:00', '3-4节 10:00', '5-6节 14:00', '7-8节 16:00'],
+  cells: [
+    { r: 0, c: 1, text: '高等数学(下) 教1-201 1-16周' },
+    { r: 0, c: 2, text: '大学英语IV 外院-302 1-16周' },
+    { r: 0, c: 3, text: '数据结构 机房-305 1-16周' },
+    { r: 0, c: 4, text: '高等数学(下) 教1-201 1-16周' },
+    { r: 0, c: 5, text: '形势与政策 教2-108 1-8周' },
+    { r: 1, c: 1, text: '数据结构 教3-104 1-16周' },
+    { r: 1, c: 2, text: '线性代数 教1-305 1-16周' },
+    // r1 c3（周三）为空 → 不输出，测试"空格不被顶掉"
+    { r: 1, c: 4, text: '操作系统 教3-206 3-17周' },
+    { r: 1, c: 5, text: '数据结构实验 机房-305 5-16周(单)' },
+    { r: 2, c: 1, text: '体育(篮球) 体育馆 1-16周' },
+    { r: 2, c: 3, text: '数据库原理 教3-301 1-16周' },
+    { r: 2, c: 5, text: '大学物理 物理楼-201 1-16周' },
+    { r: 3, c: 2, text: '数据库原理实验 机房-308 6-15周(双)' },
+    { r: 3, c: 3, text: '马克思主义基本原理 教2-115 1-16周' },
+    { r: 3, c: 4, text: '线性代数 教1-305 1-16周' },
+    { r: 9, c: 9, text: '越界垃圾应被丢弃' }, // 越界
+  ],
+};
+const g = buildTableRowsFromCells(coord)!;
+assert('重建为 5×6（表头+4 行）', g.length === 5 && g.every((r) => r.length === 6), JSON.stringify(g).slice(0, 200));
+assert('首列由 row_labels 填充', g[1][0] === '1-2节 08:00' && g[2][0] === '3-4节 10:00', JSON.stringify([g[1][0], g[2][0]]));
+assert('周三空格保持为空（不被顺延顶掉）', g[2][3] === '' && g[2][4] === '操作系统 教3-206 3-17周', JSON.stringify(g[2]));
+assert('7-8节 周二=数据库原理实验', g[4][2].startsWith('数据库原理实验'), g[4][2]);
+assert('越界 cell 被丢弃', !JSON.stringify(g).includes('越界'), '');
+
+// 同格多条合并
+const dup = buildTableRowsFromCells({
+  headers: ['课程', '备注'],
+  row_labels: ['R1'],
+  cells: [{ r: 0, c: 1, text: '6-15周(双)' }, { r: 0, c: 1, text: '机房-308' }],
+})!;
+assert('同格多条合并为一格', dup[1][1] === '6-15周(双) 机房-308', dup[1][1]);
+
+// 缺 cells / 空网格 → null（走 rows 兜底）
+assert('缺 cells 返回 null', buildTableRowsFromCells({ headers: ['a'], row_labels: ['x'] }) === null);
+assert('labels 全空且 cells 为空 → null', buildTableRowsFromCells({ headers: ['a'], row_labels: [''], cells: [] }) === null);
 
 console.log(failed === 0 ? '\n全部通过 ✅' : `\n${failed} 项失败 ❌`);
 process.exit(failed === 0 ? 0 : 1);
