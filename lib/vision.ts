@@ -13,7 +13,7 @@
 // 4. 行宽漂移：某格被拆成多格 → Excel 导出整列右移溢出；
 // 5. 通知 events 的 start/end 全空 → "下载日历"生成空日程（convert.ensureNoticeEvents 兜底）。
 
-import { normalizeTableRows, buildTableRowsFromCells } from './convert';
+import { normalizeTableRows, buildTableRowsFromCells, tableQualityScore } from './convert';
 
 export type ScreenshotCategory = 'table' | 'chat' | 'notice' | 'other';
 
@@ -187,16 +187,30 @@ const providers: Record<string, ProviderImpl> = {
 // 实测两类瞬时失败需要重试：解析失败（截断/偶发损坏，修复器兜底后再试 1 次）；
 // glm-4.6v-flash 免费档 429 限流较频繁（最多 3 次、指数退避 5s/10s）。硬错误不重试。
 // 主模型重试耗尽（限流或解析）→ 降级模型走同样的重试循环（此前降级是单发，坏一次即终局失败）。
+// 表格双采样择优（2026-12-09 取证）：同一张课表两次识别方差极大（一次列对齐良好、一次标签
+// 复读大面积丢内容），单次结果近乎掷硬币。表格类自动识别两次，按质量分取优。
 export async function analyzeScreenshot(
   imageBase64: string,
   mime: string,
 ): Promise<AnalyzeOutcome> {
   let lastError: unknown;
+  let first: AnalyzeOutcome | null = null;
   try {
-    return await analyzeWithRetries(imageBase64, mime);
+    first = await analyzeWithRetries(imageBase64, mime);
   } catch (e) {
     lastError = e;
   }
+  if (first && first.result.category === 'table') {
+    try {
+      const second = await analyzeWithRetries(imageBase64, mime);
+      if (tableQualityScore(second.result) > tableQualityScore(first.result)) return second;
+    } catch {
+      // 第二次失败不影响首次结果
+    }
+    return first;
+  }
+  if (first) return first;
+
   const fallbackModel = process.env.VISION_FALLBACK_MODEL;
   if (!fallbackModel) throw lastError;
   // 降级兜底：默认模型限流耗尽或解析失败时改用备用模型（均为免费档），保证归档链路不中断。

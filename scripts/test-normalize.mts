@@ -1,13 +1,23 @@
 // 归一化层回归测试：node scripts/test-normalize.mts
-// 覆盖 2026-12-01 线上取证的三类模型输出漂移 + 通知时间兜底
+// 覆盖 2026-12-01 线上取证的三类模型输出漂移 + 通知时间兜底 + 坐标式重建 + 双采样打分 + 列宽自适应
 import {
   normalizeTableRows,
   asTableRows,
   ensureNoticeEvents,
   buildExcelBlob,
+  buildTableRowsFromCells,
+  tableQualityScore,
   type NoticeEvent,
 } from '../lib/convert.ts';
-import { buildTableRowsFromCells } from '../lib/convert.ts';
+
+// 双采样择优打分：好结果（真实课程格多）应得分高于坏结果（把表头/标签复读进内容格）
+const goodOutcome = {
+  structured: { rows: [['节次', '周一', '周二'], ['1-2节', '数据结构 @A101', ''], ['3-4节', '线性代数 @B202', '高数 @C303']] },
+};
+const badOutcome = {
+  structured: { rows: [['节次', '周一', '周二'], ['1-2节', '1-2节', '周一'], ['3-4节', '节次', '']] },
+};
+assert('双采样打分：好结果 > 坏结果', tableQualityScore(goodOutcome) === 3 && tableQualityScore(badOutcome) === 0, JSON.stringify([tableQualityScore(goodOutcome), tableQualityScore(badOutcome)]));
 
 let failed = 0;
 function assert(name: string, cond: boolean, detail?: unknown) {

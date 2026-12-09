@@ -107,6 +107,26 @@ export function buildTableRowsFromCells(
   return [headers, ...grid];
 }
 
+// ---------- 表格质量分（双采样择优，2026-12-09 取证） ----------
+// 同一张课表两次识别方差极大（一次列对齐良好、一次标签复读大面积丢内容）。
+// 统计"真实内容格"数量——非空、且不是把表头/节次标签原样复读的格；
+// 坏输出的特征是把 row_labels/headers 的值复读进内容格，真实课程格趋近 0。
+export function tableQualityScore(result: { structured: unknown }): number {
+  const rows = (result.structured as { rows?: unknown } | null)?.rows;
+  if (!Array.isArray(rows) || rows.length === 0) return -1;
+  const headerSet = new Set((rows[0] as unknown[]).map((c) => String(c ?? '').trim()));
+  const labelSet = new Set((rows.slice(1) as unknown[][]).map((r) => String(r[0] ?? '').trim()));
+  let good = 0;
+  for (const row of rows.slice(1) as unknown[][]) {
+    for (let c = 1; c < row.length; c++) {
+      const t = String(row[c] ?? '').trim();
+      if (!t) continue;
+      if (!headerSet.has(t) && !labelSet.has(t)) good++;
+    }
+  }
+  return good;
+}
+
 // ---------- 通知事件时间兜底（确定性正则，不调模型） ----------
 // 线上取证：同一选课通知多次识别，events 可能只有 summary 而 start/end 全空，或 events 为空；
 // 「下载日历」会生成空日程。这里从 extracted_text 按校园通知的常见时间写法抽出时间轴补齐。
