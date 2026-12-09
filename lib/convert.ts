@@ -97,6 +97,9 @@ export function buildTableRowsFromCells(
     if (r < 0 || r >= labels.length || c < 0 || c >= headers.length) continue; // 越界格丢弃
     const text = String(cRec.text ?? '').replace(/[\r\n]+/g, ' ').trim();
     if (!text) continue;
+    // 标签复读格剔除（2026-12-09 取证）：坏输出会把列头（"周一"）或本行节次标签
+    // （"1-2节 08:30"）原样复读进内容格——这类格子必是垃圾，确定性丢弃
+    if (text === headers[c] || text === labels[r]) continue;
     grid[r][c] = grid[r][c] ? `${grid[r][c]} ${text}` : text; // 同格多条合并
   }
   // 首列兜底：提示词要求 cells 只输出 c>=1，模型全输出或全不输出时都由 row_labels 补/让位

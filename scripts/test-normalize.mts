@@ -162,5 +162,18 @@ assert('同格多条合并为一格', dup[1][1] === '6-15周(双) 机房-308', d
 assert('缺 cells 返回 null', buildTableRowsFromCells({ headers: ['a'], row_labels: ['x'] }) === null);
 assert('labels 全空且 cells 为空 → null', buildTableRowsFromCells({ headers: ['a'], row_labels: [''], cells: [] }) === null);
 
+// 标签复读格剔除（2026-12-09 取证：坏输出把列头/节次标签复读进内容格）
+const echo = buildTableRowsFromCells({
+  headers: ['节次', '周一', '周二'],
+  row_labels: ['1-2节 08:30', '3-4节 10:25'],
+  cells: [
+    { r: 0, c: 1, text: '周一' }, // 复读列头 → 剔除
+    { r: 0, c: 2, text: '1-2节 08:30' }, // 复读本行标签 → 剔除（labels[0]）
+    { r: 0, c: 2, text: '软件设计与体系结构 @IA313' }, // 真实内容保留
+  ],
+})!;
+assert('列头复读格被剔除', echo[1][1] === '', JSON.stringify(echo));
+assert('标签复读格被剔除但真实格保留', echo[1][2] === '软件设计与体系结构 @IA313', echo[1][2]);
+
 console.log(failed === 0 ? '\n全部通过 ✅' : `\n${failed} 项失败 ❌`);
 process.exit(failed === 0 ? 0 : 1);
