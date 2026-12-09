@@ -14,6 +14,7 @@
 // 5. 通知 events 的 start/end 全空 → "下载日历"生成空日程（convert.ensureNoticeEvents 兜底）。
 
 import { normalizeTableRows, buildTableRowsFromCells, tableQualityScore } from './convert';
+import sharp from 'sharp';
 
 export type ScreenshotCategory = 'table' | 'chat' | 'notice' | 'other';
 
@@ -189,10 +190,35 @@ const providers: Record<string, ProviderImpl> = {
 // 主模型重试耗尽（限流或解析）→ 降级模型走同样的重试循环（此前降级是单发，坏一次即终局失败）。
 // 表格双采样择优（2026-12-09 取证）：同一张课表两次识别方差极大（一次列对齐良好、一次标签
 // 复读大面积丢内容），单次结果近乎掷硬币。表格类自动识别两次，按质量分取优。
+
+// ---------- 识别前图像增强（2026-12-09 取证） ----------
+// 手机暗色主题课表截图（约 750px 宽小字）两次采样均大面积丢课程、整行左移：
+// 模型对小字低对比度内容读取失败。识别前统一做两步确定性增强：
+// 1. 宽度不足 2000px 的小图 lanczos 放大（上限 3 倍，避免过度放大引入噪声）；
+// 2. normalize() 直方图对比度拉伸——暗色主题下深底浅字的整体动态范围被拉开，小字更清晰。
+// 增强失败（损坏图片等）时原样返回，不阻断识别。
+async function enhanceImage(imageBase64: string): Promise<string> {
+  try {
+    const input = Buffer.from(imageBase64, 'base64');
+    const meta = await sharp(input).metadata();
+    if (!meta.width || !meta.height) return imageBase64;
+    let img = sharp(input);
+    if (meta.width < 2000) {
+      const scale = Math.min(2000 / meta.width, 3);
+      img = img.resize({ width: Math.round(meta.width * scale), kernel: 'lanczos3' });
+    }
+    const out = await img.normalize().png().toBuffer();
+    return out.toString('base64');
+  } catch {
+    return imageBase64;
+  }
+}
+
 export async function analyzeScreenshot(
   imageBase64: string,
   mime: string,
 ): Promise<AnalyzeOutcome> {
+  imageBase64 = await enhanceImage(imageBase64);
   let lastError: unknown;
   let first: AnalyzeOutcome | null = null;
   try {
