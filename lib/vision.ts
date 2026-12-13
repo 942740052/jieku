@@ -218,7 +218,13 @@ const providers: Record<string, ProviderImpl> = {
 // 模型对小字低对比度内容读取失败。识别前统一做两步确定性增强：
 // 1. 宽度不足 2000px 的小图 lanczos 放大（上限 3 倍，避免过度放大引入噪声）；
 // 2. normalize() 直方图对比度拉伸——暗色主题下深底浅字的整体动态范围被拉开，小字更清晰。
+// 3. 暗色图自动反色（2026-12-13 实测）：灰度化 + normalize + negate 把"深底浅字"转成
+//    模型熟悉的"白底黑字"。同一张暗色课表 A/B 实验对比：仅放大+normalize 时周二/周三
+//    课程整列左移；加灰度反色后 8 行课程全部读出且周三/四/五列位全部正确。
+//    仅在灰度均值低于阈值（暗色主题）时启用，浅色截图不受影响。
 // 增强失败（损坏图片等）时原样返回，不阻断识别。
+const DARK_MEAN_THRESHOLD = 110; // 灰度均值低于此值视为暗色主题截图
+
 async function enhanceImage(imageBase64: string): Promise<string> {
   try {
     const input = Buffer.from(imageBase64, 'base64');
@@ -229,7 +235,14 @@ async function enhanceImage(imageBase64: string): Promise<string> {
       const scale = Math.min(2000 / meta.width, 3);
       img = img.resize({ width: Math.round(meta.width * scale), kernel: 'lanczos3' });
     }
-    const out = await img.normalize().png().toBuffer();
+    const stats = await img.clone().grayscale().stats();
+    const mean = stats.channels[0]?.mean ?? 128;
+    if (mean < DARK_MEAN_THRESHOLD) {
+      img = img.grayscale().normalize().negate();
+    } else {
+      img = img.normalize();
+    }
+    const out = await img.png().toBuffer();
     return out.toString('base64');
   } catch {
     return imageBase64;
