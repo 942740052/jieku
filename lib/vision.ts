@@ -182,6 +182,28 @@ const providers: Record<string, ProviderImpl> = {
       };
     },
   },
+  // OpenAI 兼容通用网关（OpenCode / NewAPI 中转站等）：请求体与 ZHIPU 相同
+  // （image_url content 即 OpenAI 多模态格式），只差 endpoint 和 key 的环境变量名。
+  // 配置：VISION_PROVIDER=OPENAI_COMPAT + VISION_BASE_URL + VISION_API_KEY + VISION_MODEL
+  OPENAI_COMPAT: {
+    endpoint: `${(process.env.VISION_BASE_URL ?? '').replace(/\/+$/, '')}/chat/completions`,
+    apiKeyEnv: 'VISION_API_KEY',
+    buildRequest(model, imageDataUrl, prompt) {
+      return {
+        model,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'image_url', image_url: { url: imageDataUrl } },
+              { type: 'text', text: prompt },
+            ],
+          },
+        ],
+        temperature: 0.1,
+      };
+    },
+  },
 };
 
 // ---------- 统一入口 ----------
