@@ -114,20 +114,27 @@ export function buildTableRowsFromCells(
 // 同一张课表两次识别方差极大（一次列对齐良好、一次标签复读大面积丢内容）。
 // 统计"真实内容格"数量——非空、且不是把表头/节次标签原样复读的格；
 // 坏输出的特征是把 row_labels/headers 的值复读进内容格，真实课程格趋近 0。
+// 2026-12-13 取证：质量分只数内容格时，丢整列（如周五两门课全没）的样本因其他列
+// 读出格更多反而胜出。加入列覆盖维度：覆盖列数 × 3（课表一列通常 1–3 门课），
+// 丢整列的样本覆盖分损失大于偶发多读出的零散格，择优结果更稳。
 export function tableQualityScore(result: { structured: unknown }): number {
   const rows = (result.structured as { rows?: unknown } | null)?.rows;
   if (!Array.isArray(rows) || rows.length === 0) return -1;
   const headerSet = new Set((rows[0] as unknown[]).map((c) => String(c ?? '').trim()));
   const labelSet = new Set((rows.slice(1) as unknown[][]).map((r) => String(r[0] ?? '').trim()));
   let good = 0;
+  const coveredCols = new Set<number>();
   for (const row of rows.slice(1) as unknown[][]) {
     for (let c = 1; c < row.length; c++) {
       const t = String(row[c] ?? '').trim();
       if (!t) continue;
-      if (!headerSet.has(t) && !labelSet.has(t)) good++;
+      if (!headerSet.has(t) && !labelSet.has(t)) {
+        good++;
+        coveredCols.add(c);
+      }
     }
   }
-  return good;
+  return good + coveredCols.size * 3;
 }
 
 // ---------- 通知事件时间兜底（确定性正则，不调模型） ----------

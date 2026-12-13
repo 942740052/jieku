@@ -17,7 +17,30 @@ const goodOutcome = {
 const badOutcome = {
   structured: { rows: [['节次', '周一', '周二'], ['1-2节', '1-2节', '周一'], ['3-4节', '节次', '']] },
 };
-assert('双采样打分：好结果 > 坏结果', tableQualityScore(goodOutcome) === 3 && tableQualityScore(badOutcome) === 0, JSON.stringify([tableQualityScore(goodOutcome), tableQualityScore(badOutcome)]));
+assert('双采样打分：好结果 > 坏结果', tableQualityScore(goodOutcome) > tableQualityScore(badOutcome), JSON.stringify([tableQualityScore(goodOutcome), tableQualityScore(badOutcome)]));
+
+// 边界（2026-12-13 取证）：丢整列（周五课全没）的样本不得因其他列读出格多而胜出——
+// 覆盖列维度（每列 +3）使丢列样本的列覆盖分损失大于零散多读出的格。
+const lostFriday = {
+  structured: {
+    rows: [
+      ['节次', '周一', '周二', '周三', '周四'],
+      ['1-2节', '软设 @A101', 'Web前端 @B202', '数构 @C303', '软管 @D404'],
+      ['3-4节', 'Python @A101', '微信小程序 @B202', '创新创业 @C303', 'JavaWeb @D404'],
+    ],
+  },
+};
+const fullFriday = {
+  structured: {
+    rows: [
+      ['节次', '周一', '周二', '周三', '周四', '周五'],
+      ['1-2节', '软设 @A101', 'Web前端 @B202', '数构 @C303', '软管 @D404', '近代史 @E505'],
+      ['3-4节', 'Python @A101', '微信小程序 @B202', '创新创业 @C303', 'JavaWeb @D404', '软件测试 @E505'],
+    ],
+  },
+};
+assert('丢周五列的样本得分低于完整样本（覆盖列维度生效）', tableQualityScore(fullFriday) > tableQualityScore(lostFriday), JSON.stringify([tableQualityScore(fullFriday), tableQualityScore(lostFriday)]));
+assert('覆盖列维度计入分数（good + 列数×3）', tableQualityScore(goodOutcome) === 3 + 2 * 3, tableQualityScore(goodOutcome));
 
 let failed = 0;
 function assert(name: string, cond: boolean, detail?: unknown) {
